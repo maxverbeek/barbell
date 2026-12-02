@@ -45,6 +45,10 @@
             shift
             exec ${pkgs.quickshell}/bin/quickshell ipc -p ${self} "$@"
           fi
+          # Quickshell picks its network backend once, at startup, and drops
+          # it for good if NetworkManager isn't on the bus at that moment
+          # (mid nixos-rebuild switch, typically).
+          ${pkgs.glib.bin}/bin/gdbus wait --system --timeout 10 org.freedesktop.NetworkManager || true
           exec ${pkgs.quickshell}/bin/quickshell -p ${self}
         '';
       });
