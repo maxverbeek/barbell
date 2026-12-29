@@ -16,16 +16,24 @@ import Quickshell.Io
 Singleton {
     id: root
 
-    // All buckets the endpoint reports, oldest shape first: session (5h),
-    // weekly_all (7d), then scoped ones keyed by their model display name.
-    property var buckets: []
-    property double apiSeen: 0
+    // The account Claude Code is running on; the bar only warns about this one.
+    readonly property var active: accounts.find(a => a.active) ?? null
+    readonly property double apiSeen: active?.fetchedAt ?? 0
 
     readonly property bool known: apiSeen > 0
     readonly property bool stale: !known || (now > 0 && now - apiSeen > 900000)
 
-    readonly property var windows:
-        buckets.map(w => Object.assign({}, w, { projected: projectedAt(w) }))
+    readonly property var windows: windowsOf(active)
+
+    // All buckets the endpoint reports, oldest shape first: session (5h),
+    // weekly_all (7d), then scoped ones keyed by their model display name. A
+    // window that has reset since the poll is empty again, which is what keeps
+    // a parked account's old numbers right.
+    function windowsOf(account) {
+        return (account?.buckets ?? [])
+            .map(w => w.resetsAt > 0 && w.resetsAt < now ? Object.assign({}, w, { used: 0, resetsAt: 0 }) : w)
+            .map(w => Object.assign({}, w, { projected: projectedAt(w) }));
+    }
 
     // What linear burn says the bucket hits by reset. 40% used with the week
     // 80% gone projects to 50 — fine; 40% used two days in projects to 140 —
@@ -50,49 +58,64 @@ Singleton {
         onTriggered: root.refresh()
     }
 
+    // Every signed-in account, the active one marked. claude-accounts owns the
+    // logins and has lapsed ones renewed; tokens never pass through here. It also writes the active
+    // account's response to claude-usage-limits.json, so the Claude Code
+    // statusline can read it instead of being a second poller.
+    property var accounts: []
+
     Process {
         id: fetch
+        command: ["claude-accounts", "poll"]
+        stdout: StdioCollector { onStreamFinished: root.ingest(text) }
+    }
 
-        // The token rides in via curl's config-from-stdin rather than argv,
-        // where any process could read it out of /proc/*/cmdline.
-        //
-        // The response is also teed to claude-usage-limits.json so the Claude
-        // Code statusline can read the buckets without polling the endpoint
-        // itself. Two independent pollers on this endpoint is how you earn a
-        // 429 — see the throttle note on refresh(). Only a real limits array
-        // is written, so an error body never replaces good cached data.
-        command: ["bash", "-c",
-            `token=$(jq -r '.claudeAiOauth.accessToken // empty' ~/.claude/.credentials.json 2>/dev/null); ` +
-            `[ -n "$token" ] || exit 1; ` +
-            `body=$(printf 'header = "Authorization: Bearer %s"\\n' "$token" | ` +
-            `curl -sf -m 10 -K - -H "anthropic-beta: oauth-2025-04-20" https://api.anthropic.com/api/oauth/usage); ` +
-            `printf '%s' "$body" | jq -e '.limits | arrays' >/dev/null 2>&1 && ` +
-            `printf '%s' "$body" > "\${XDG_RUNTIME_DIR:-/tmp}/claude-usage-limits.json"; ` +
-            `printf '%s' "$body"`]
-
-        stdout: StdioCollector {
-            onStreamFinished: root.ingestApi(text)
+    Process {
+        id: switcher
+        stdout: StdioCollector { onStreamFinished: root.ingest(text) }
+        stderr: StdioCollector {
+            onStreamFinished: if (text.trim() !== "")
+                Quickshell.execDetached(["notify-send", "Claude accounts",
+                                         text.trim().split("\n").pop()])
         }
     }
 
-    function ingestApi(raw) {
+    Process {
+        id: adder
+        command: ["foot", "--title=Add Claude account", "claude-accounts", "add"]
+        onExited: { root.lastAttempt = 0; root.refresh(); }
+    }
+
+    function use(id) {
+        if (switcher.running) return;
+        switcher.command = ["claude-accounts", "use", id];
+        switcher.running = true;
+    }
+
+    // Reorders here first so the menu's cursor can follow at once; the helper
+    // saves it and answers with the same order.
+    function move(id, delta) {
+        const from = accounts.findIndex(a => a.id === id), to = from + delta;
+        if (switcher.running || from < 0 || to < 0 || to >= accounts.length) return;
+        const next = accounts.slice();
+        [next[from], next[to]] = [next[to], next[from]];
+        accounts = next;
+        switcher.command = ["claude-accounts", "move", id, delta < 0 ? "up" : "down"];
+        switcher.running = true;
+    }
+
+    function addAccount() { adder.running = true; }
+
+    function ingest(raw) {
         try {
-            const limits = JSON.parse(raw)?.limits;
-            // An error response is valid JSON too — a 429 body parses fine and
-            // has no limits array. Treating it as data would replace the
-            // buckets with nothing and stamp the nothing as fresh; only a real
-            // limits array counts, anything else keeps what we had and lets
-            // the freshness window retire it honestly.
-            if (!Array.isArray(limits)) return;
-            buckets = limits.map(l => ({
+            accounts = JSON.parse(raw).map(a => Object.assign({}, a, { buckets: a.limits.map(l => ({
                 key: l.scope ? (l.scope.model?.display_name ?? l.kind) : l.kind,
                 group: l.group ?? "weekly",
                 used: l.percent ?? 0,
                 resetsAt: Date.parse(l.resets_at) || 0
-            }));
-            apiSeen = Date.now();
+            })) }));
         } catch (e) {
-            // Failed fetch or changed shape: keep what we had.
+            // The helper failed or was cut short: keep what we had.
         }
     }
 

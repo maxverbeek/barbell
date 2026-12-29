@@ -3,7 +3,8 @@ import Quickshell.Widgets
 import ".."
 import "../services" as Svc
 
-// One rate-limit bucket — name, fill bar, the figures — or one agent session:
+// An account with its switch button, the row that adds one, one rate-limit
+// bucket (name, fill bar, the figures), or one agent session:
 // its mark, its title, its state. A session comes from herdr (`agent`, with
 // herdr's status) or from a bare terminal window (`win`, with working/idle read
 // off the title). The notch on a bucket's bar is where the window's clock
@@ -20,7 +21,8 @@ Item {
     signal hovered()
     signal clicked()
 
-    readonly property bool empty: row.kind === "empty"
+    readonly property var account: row.kind === "account" ? row.account : null
+    readonly property bool wide: row.kind !== "bucket"
     readonly property bool isSession: row.kind === "session"
     readonly property var agent: isSession ? row.agent ?? null : null
     readonly property var bucket: row.kind === "bucket" ? row.bucket : null
@@ -70,14 +72,15 @@ Item {
 
         Text {
             id: name
-            text: root.empty ? "no data"
+            text: root.row.kind === "add" ? "+ Add account"
+                : root.account ? [root.account.email, root.account.plan].filter(Boolean).join(" · ")
                 : root.isSession ? root.row.title
                 : Svc.ClaudeUsage.bucketName(root.bucket.key)
-            color: root.empty ? Theme.fgFaint : Theme.fg
+            color: root.row.kind === "add" || root.account?.active === false ? Theme.fgDim : Theme.fg
             font { family: Theme.font; pixelSize: 12 }
-            // A session row is title plus the state word; a bucket row leaves
-            // room for the bar between name and figures.
-            width: root.isSession ? parent.width - 28 - figures.width - 18 : 48
+            // Most rows are a name plus a state word; a bucket row leaves room
+            // for the bar between name and figures.
+            width: root.wide ? parent.width - (root.isSession ? 28 : 8) - figures.width - 18 : 48
             elide: Text.ElideRight
             anchors {
                 left: root.isSession ? glyph.right : parent.left
@@ -118,9 +121,13 @@ Item {
         Text {
             id: figures
             text: root.bucket
-                ? `${Math.round(root.bucket.used)}%  ·  ${Svc.ClaudeUsage.untilReset(root.bucket.resetsAt)}`
-                : root.isSession ? root.status : ""
-            color: root.tone === Theme.accent || root.tone === Theme.fgFaint ? Theme.fgDim : root.tone
+                ? [`${Math.round(root.bucket.used)}%`, Svc.ClaudeUsage.untilReset(root.bucket.resetsAt)]
+                    .filter(Boolean).join("  ·  ")
+                : root.isSession ? root.status
+                : root.account?.active ? "in use"
+                : root.account?.expired ? "expired" : ""
+            color: root.account ? (root.account.active ? Theme.good : Theme.warn)
+                : root.tone === Theme.accent || root.tone === Theme.fgFaint ? Theme.fgDim : root.tone
             font { family: Theme.font; pixelSize: 11 }
             // Fixed width, right-aligned: "3h12m" and "5d" are different sizes,
             // and natural width would let each row's countdown decide where the
@@ -130,10 +137,28 @@ Item {
             anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
         }
 
+        Rectangle {
+            visible: root.account !== null && !root.account.active && !root.account.expired
+            anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
+            width: action.implicitWidth + 14
+            height: 20
+            radius: 5
+            color: "transparent"
+            border { width: 1; color: root.active ? Theme.accent : Theme.border }
+
+            Text {
+                id: action
+                anchors.centerIn: parent
+                text: "switch"
+                color: root.active ? Theme.accent : Theme.fgDim
+                font { family: Theme.font; pixelSize: 11 }
+            }
+        }
+
         MouseArea {
             anchors.fill: parent
             hoverEnabled: true
-            enabled: !root.empty
+            enabled: root.wide
             onEntered: root.hovered()
             onClicked: root.clicked()
         }

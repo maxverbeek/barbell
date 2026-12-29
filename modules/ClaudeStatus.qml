@@ -76,10 +76,12 @@ Item {
         anchors.fill: parent
         anchors.margins: -4
         hoverEnabled: true
+        onClicked: Svc.Menus.toggle("claude")
     }
 
-    // The full picture, one line per bucket. A tooltip rather than a menu:
-    // there's nothing to act on here, only to know. Its own window because the
+    // The active account, one line per bucket. A tooltip because there's
+    // nothing to act on here; a click opens the menu, which has every account
+    // and the switch. Its own window because the
     // bar surface is barHeight tall and clips anything drawn past its edge.
     PopupWindow {
         visible: root.hovered

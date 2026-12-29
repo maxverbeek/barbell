@@ -67,6 +67,7 @@ From anywhere inside:
 - `h`/`l` — nudge: volume on audio rows, prev/next on players
 - `/` — search (`Ctrl-j/k` to move while typing), `Enter` — act, `Esc` — out
 - `m` — mute (audio), `f` — focus the player's window (media)
+- `J`/`K` on a Claude account: move it down or up the list
 
 ## Workspaces
 
@@ -159,7 +160,8 @@ modules/Bar.qml        the PanelWindow; Island.qml groups the connectivity icons
 modules/Menu.qml       the whole keyboard model — menus only supply rows
 modules/*Menu.qml      audio / network / bluetooth / media / claude
 services/Niri.qml      niri IPC event stream -> workspaces + windows
-services/ClaudeUsage.qml  statusline-hook file + OAuth usage endpoint
+services/ClaudeUsage.qml  usage of every signed-in Claude account, and switching
+claude-accounts/       Go helper that holds the logins behind it
 ```
 
 ## Gotchas that cost a debugging round

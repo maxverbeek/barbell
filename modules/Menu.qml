@@ -34,6 +34,8 @@ PanelWindow {
     // have nothing to nudge simply don't override it.
     property var activateRow: row => {}
     property var nudgeRow: (row, delta) => {}
+    // Rows the cursor may rest on; j/k step over the rest.
+    property var selectable: row => true
     // Text a row is matched against while searching. Rows returning "" are
     // never filtered out — that's how the audio sliders survive a query.
     property var rowText: row => ""
@@ -122,7 +124,10 @@ PanelWindow {
 
     function move(delta) {
         if (rows.length === 0) return;
-        selected = (selected + delta + rows.length) % rows.length;
+        let next = selected;
+        do next = (next + delta + rows.length) % rows.length;
+        while (next !== selected && !selectable(rows[next]));
+        selected = next;
     }
 
     // Where a section's cursor should land. A menu can point this at its

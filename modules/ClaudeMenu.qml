@@ -8,7 +8,8 @@ import "../services" as Svc
 // answer without waiting to be in trouble — so the answer lives where every
 // other question already goes: summon the menu, press c, read, Esc. The
 // sessions are the part that acts: Enter focuses that agent, in herdr and in
-// niri, and / filters them by title or by project.
+// niri, and / filters them by title or by project. Enter on an account makes
+// it the one Claude Code runs on.
 Menu {
     id: root
     name: "claude"
@@ -41,10 +42,12 @@ Menu {
             .map(session).filter(Boolean)
             .sort((a, b) => (b.win.focus_timestamp?.secs ?? 0) - (a.win.focus_timestamp?.secs ?? 0));
         out.push(...windows);
-        for (const w of Svc.ClaudeUsage.windows)
-            out.push({ kind: "bucket", bucket: w, section: "Limits" });
-        if (out.length === 0)
-            out.push({ kind: "empty", section: "Limits" });
+        for (const a of Svc.ClaudeUsage.accounts) {
+            out.push({ kind: "account", account: a, section: "Accounts" });
+            for (const w of Svc.ClaudeUsage.windowsOf(a))
+                out.push({ kind: "bucket", bucket: w, section: "Accounts" });
+        }
+        out.push({ kind: "add", section: "Accounts" });
         return out;
     }
 
@@ -52,12 +55,24 @@ Menu {
     // conversation title says something else.
     rowText: row => row.kind === "bucket" ? Svc.ClaudeUsage.bucketName(row.bucket.key)
         : row.kind === "session" ? `${row.title} ${row.section}`
+        : row.kind === "account" ? `${row.account.email} ${row.account.plan}`
+        : row.kind === "add" ? "Add account"
         : ""
     rowLabel: row => row.kind === "session" ? row.title : rowText(row) || row.kind
 
-    // Focusing is a departure, so the menu closes behind you — same as the
-    // media menu's f.
+    // The buckets are a readout, and a cursor there would promise an action
+    // that isn't there.
+    selectable: row => row.kind !== "bucket"
+
+    // Focusing is a departure, so the menu closes behind you, same as the
+    // media menu's f. Switching stays: the mark moving is the confirmation.
     activateRow: row => {
+        if (row.kind === "account" && !row.account.active)
+            Svc.ClaudeUsage.use(row.account.id);
+        if (row.kind === "add") {
+            Svc.ClaudeUsage.addAccount();
+            Svc.Menus.close();
+        }
         if (row.kind !== "session") return;
         if (row.agent)
             Svc.Herdr.focus(row.agent);
@@ -66,15 +81,25 @@ Menu {
         Svc.Menus.close();
     }
 
+    // J/K (or shift-arrows) carry an account up and down the list.
+    handleKey: event => {
+        const row = root.rows[root.selected];
+        if (root.searching || row?.kind !== "account" || !(event.modifiers & Qt.ShiftModifier)) return false;
+        const delta = event.key === Qt.Key_J || event.key === Qt.Key_Down ? 1
+            : event.key === Qt.Key_K || event.key === Qt.Key_Up ? -1 : 0;
+        if (delta === 0) return false;
+        Svc.ClaudeUsage.move(row.account.id, delta);
+        root.selected = root.rows.findIndex(r => r.account?.id === row.account.id);
+        return true;
+    }
+
     delegate: ClaudeRow {
         required property var modelData
         required property int index
 
         Layout.fillWidth: true
         row: modelData
-        // The cursor only draws on session rows — the buckets are a readout,
-        // and a highlight there would promise an action that isn't there.
-        active: index === root.selected && modelData.kind === "session"
+        active: index === root.selected && root.selectable(modelData)
         onHovered: root.selected = index
         onClicked: { root.selected = index; root.activate(); }
 
